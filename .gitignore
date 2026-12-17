@@ -1,0 +1,12 @@
+# Python virtual environment & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# macOS & temp files
+.DS_Store
+*.tmp
+pdfs/*.tmp
+_site/

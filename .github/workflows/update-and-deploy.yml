@@ -1,0 +1,91 @@
+name: 每月自動更新資料並部署 GitHub Pages
+
+on:
+  # 每月 15 日與 28 日 台灣時間 09:00（UTC 01:00）自動增量更新
+  # 教育局通常於月中公告前月名單，雙日排程可避免因延後公告而漏抓
+  schedule:
+    - cron: "0 1 15,28 * *"
+  # 支援隨時在 GitHub Actions 手動點擊「Run workflow」立即更新並重新部署
+  workflow_dispatch:
+  # 推送變更至 main 分支時自動部署至 GitHub Pages
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-and-update"
+  cancel-in-progress: false
+
+jobs:
+  update-data:
+    name: 抓取最新違規名單並更新資料
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 簽出專案程式碼
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 設定 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: 安裝相依套件
+        run: pip install -r requirements.txt
+
+      - name: 執行 update.py 增量更新
+        run: python update.py
+
+      - name: 有新資料時自動提交回 main 分支
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pdfs/ violations.json violations.csv
+          if git diff --cached --quiet; then
+            echo "資料已是最新，無需提交。"
+          else
+            git add index.html
+            LATEST=$(python -c "import json; d=json.load(open('violations.json', encoding='utf-8')); print(d[0]['公告月份'] if d else 'latest')")
+            TOTAL=$(python -c "import json; d=json.load(open('violations.json', encoding='utf-8')); print(len(d))")
+            git commit -m "chore(data): 自動更新臺北市補習班違規資料至 ${LATEST}（共 ${TOTAL} 筆）"
+            git push origin HEAD:main
+          fi
+
+  deploy-pages:
+    name: 部署至 GitHub Pages
+    needs: [update-data]
+    if: always() && (needs.update-data.result == 'success' || needs.update-data.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 簽出最新 main 分支
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 準備靜態網站成品
+        run: |
+          mkdir -p _site
+          cp index.html violations.json violations.csv _site/
+          touch _site/.nojekyll
+
+      - name: 設定 GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: 上傳 GitHub Pages 成品
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+      - name: 部署至 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
